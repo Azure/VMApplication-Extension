@@ -8,7 +8,7 @@ package packageregistry
 // instead of executing a customer-provided script. If CRP sends a different reserved
 // name, change this single variable; every component that recognizes a retry action
 // compares against it, so no other source location needs to change.
-var RetryActionName = "retry"
+var RetryActionName = "Microsoft.Retry"
 
 // RetryRemovalPolicyParameterName is the name of the single required parameter on a
 // retry custom action that selects its RetryRemovalPolicy.
