@@ -33,6 +33,12 @@ type StatusMessage2 struct {
 func getVmAppCurrentForStatus(vmAppCurrentCollection packageregistry.VMAppPackageCurrentCollection) VmAppPackageCurrentForStatusCollection {
 	vmAppCurrentForStatusCollection := make(VmAppPackageCurrentForStatusCollection, 0)
 	for _, vmApp := range vmAppCurrentCollection {
+		if vmApp.RetryPlaceholder {
+			// This entry exists only to remember that a retry request has already
+			// been handled for an application that was never actually installed; it
+			// must not be reported as an installed application in instance view.
+			continue
+		}
 		vmAppCurrentForStatusCollection = append(vmAppCurrentForStatusCollection, &VmAppPackageCurrentForStatus{
 			ApplicationName: vmApp.ApplicationName,
 			Version:         vmApp.Version,

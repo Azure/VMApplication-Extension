@@ -37,6 +37,14 @@ const (
 	// and the VMApp has been subsequently removed from the VM/VMSS application profile
 	// we need not call the remove command
 	Cleanup
+	// RetryRemove and RetryInstall are the remove/install phases of a retry custom
+	// action (see RetryActionName). They behave like RemoveForUpdate/Install
+	// respectively, but are tracked separately so retry-specific policy and status
+	// reporting can be applied. New values must always be appended here, never
+	// inserted, since ActionEnum is persisted as a plain integer in the on-disk
+	// application registry.
+	RetryRemove
+	RetryInstall
 )
 
 const (
@@ -64,6 +72,10 @@ func (act ActionEnum) ToString() string {
 		return "Skipped"
 	case Cleanup:
 		return "Cleanup"
+	case RetryRemove:
+		return "RetryRemove"
+	case RetryInstall:
+		return "RetryInstall"
 	default:
 		return "UnknownAction"
 	}
@@ -106,6 +118,17 @@ type VMAppPackageCurrent struct {
 	RebootBehavior         RebootBehaviorEnum `json:"rebootBehavior"`
 	NumRebootsOccurred     int                `json:"numRebootsOccurred"`
 	UseStrictVersioning    bool               `json:"useStrictVersioning"`
+	// LastRetryTickCount is the TickCount of the most recently fully-handled retry
+	// custom action (see RetryActionName) for this application. It provides replay
+	// protection: a retry request whose TickCount is not greater than this value has
+	// already been handled and must not be executed again.
+	LastRetryTickCount uint64 `json:"lastRetryTickCount,omitempty"`
+	// RetryPlaceholder marks an entry that exists only to durably remember
+	// LastRetryTickCount for an application that was targeted by a retry request while
+	// not actually installed (or no longer installed). Such entries are not real
+	// installed applications: they must be excluded from status reporting's
+	// CurrentState and must not be treated as installed by normal lifecycle planning.
+	RetryPlaceholder bool `json:"retryPlaceholder,omitempty"`
 }
 
 func (vmAppPackageCurrent *VMAppPackageCurrent) GetWorkingDirectory(environment *handlerenv.HandlerEnvironment) string {

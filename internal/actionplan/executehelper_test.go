@@ -229,7 +229,7 @@ func TestExecuteHelper(t *testing.T) {
 	initTest(t)
 	defer cleanTest()
 	downloadDir := vmAppPackageCurrent.GetWorkingDirectory(&handlerEnvironment)
-	action := action{vmAppPackageCurrent, false, packageregistry.Install}
+	action := action{vmAppPackage: vmAppPackageCurrent, actionToPerform: packageregistry.Install}
 	err := actionPlan.executeHelper(packageRegistry, commandHandler, packageregistry.CurrentPackageRegistry{}, &action, extensionEventManager)
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, mhgCommunicator.DownloadPackageCount, "download package count should be 1")
@@ -261,7 +261,7 @@ func TestExecuteHelper_FailedRemoveForUpdatePreservesOutgoingPackage(t *testing.
 	assert.NoError(t, os.WriteFile(configPath, []byte("cached config"), constants.FilePermissions_UserOnly_ReadWriteExecute))
 	command := NewCommandHandlerMock(func(string, string) (int, error) { return 1, nil })
 	registry := packageregistry.CurrentPackageRegistry{}
-	act := action{outgoing, false, packageregistry.RemoveForUpdate}
+	act := action{vmAppPackage: outgoing, actionToPerform: packageregistry.RemoveForUpdate}
 
 	for attempt := 0; attempt < 2; attempt++ {
 		err := actionPlan.executeHelper(packageRegistry, command, registry, &act, extensionEventManager)
@@ -310,7 +310,7 @@ func TestExecuteHelper_RemoveForUpdateDoesNotDownloadOutgoingPackage(t *testing.
 		cachedFilesFound = true
 		return 0, nil
 	})
-	action := action{outgoingPackage, false, packageregistry.RemoveForUpdate}
+	action := action{vmAppPackage: outgoingPackage, actionToPerform: packageregistry.RemoveForUpdate}
 	err = actionPlan.executeHelper(packageRegistry, removeCommandHandler, packageregistry.CurrentPackageRegistry{}, &action, extensionEventManager)
 
 	assert.NoError(t, err)
@@ -339,7 +339,7 @@ func TestExecuteHelper_RemoveForUpdateDoesNotDownloadOutgoingPackage(t *testing.
 func TestDeletedApp(t *testing.T) {
 	initTest(t)
 	defer cleanTest()
-	action := action{vmAppPackageDeleted, false, packageregistry.Install}
+	action := action{vmAppPackage: vmAppPackageDeleted, actionToPerform: packageregistry.Install}
 	err := actionPlan.executeHelper(packageRegistry, commandHandler, packageregistry.CurrentPackageRegistry{}, &action, extensionEventManager)
 	assert.Error(t, err, "The application test app, version 1.0.0 has been removed from the repository and cannot be installed. Please install a newer version of the application.")
 }

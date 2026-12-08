@@ -167,7 +167,7 @@ func TestSingleInstall_PassesUseStrictVersioningToDownloads(t *testing.T) {
 			require.NoError(t, err)
 			defer registry.Close()
 			require.NoError(t, registry.WriteToDisk(currentReg))
-			plan := New(currentReg, packageregistry.VMAppPackageIncomingCollection{incoming}, env, communicator, el)
+			plan := New(currentReg, packageregistry.VMAppPackageIncomingCollection{incoming}, env, communicator, el, nil)
 			cmdHandler := NewCommandHandlerMock(mockCommandExecutorNoError)
 			eem := extensionevents.New(el, env)
 
@@ -744,7 +744,8 @@ func TestScriptRerunAfterReboot(t *testing.T) {
 func executeActionPlan(t *testing.T,
 	currentPackages packageregistry.VMAppPackageCurrentCollection,
 	incomingPackages packageregistry.VMAppPackageIncomingCollection,
-	cmdHandler commandhandler.ICommandHandler) (packageregistry.CurrentPackageRegistry, *ActionPlan, IResult, *ExecuteError) {
+	cmdHandler commandhandler.ICommandHandler,
+	retryRequests ...packageregistry.RetryRequest) (packageregistry.CurrentPackageRegistry, *ActionPlan, IResult, *ExecuteError) {
 
 	currentReg := packageregistry.CurrentPackageRegistry{}
 	currentReg.Populate(currentPackages)
@@ -756,7 +757,7 @@ func executeActionPlan(t *testing.T,
 	}
 	err = packageReg.WriteToDisk(currentReg)
 	assert.NoError(t, err)
-	actionPlan := New(currentReg, incomingPackages, environment, new(NoopHostGaCommunicator), el)
+	actionPlan := New(currentReg, incomingPackages, environment, new(NoopHostGaCommunicator), el, retryRequests)
 
 	el := logging.New(nil)
 	he := getHandlerEnvironment()
