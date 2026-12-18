@@ -318,6 +318,137 @@ func Test_getVMPackageDataCustomAction_valid(t *testing.T) {
 	require.Contains(t, hostGaCommunicator.ConfigFileNameUsed, "config.ini")
 }
 
+// Test_customEnable_RetryAction_ReportsInInstanceViewStatus verifies that a retry
+// custom action's outcome flows through the exact same status-file pipeline used for
+// lifecycle operations (install/update/remove), not a separate reporting path, so it
+// is visible in VM instance view.
+func Test_customEnable_RetryAction_ReportsInInstanceViewStatus(t *testing.T) {
+	setupTest(t)
+	order := 1
+	vmApplications := []extdeserialization.VmAppSetting{
+		{ApplicationName: "appRetry", Order: &order},
+	}
+	requestedSequenceNumber := uint(1)
+
+	ext := createTestVMExtension(t, vmApplications)
+	hostGaCommunicator := NoopHostGaCommunicator{}
+	hostGaCommunicator.SetupVMAppInfo("appRetry", "1.0.0", "install")
+
+	// first enable: a normal install, no retry involved.
+	require.NoError(t, customEnable(ext, &hostGaCommunicator, requestedSequenceNumber))
+
+	// second enable: a retry action for the already-installed application.
+	requestedSequenceNumber2 := uint(2)
+	vmApplicationsWithRetry := []extdeserialization.VmAppSetting{
+		{
+			ApplicationName: "appRetry",
+			Order:           &order,
+			Actions: []*extdeserialization.ActionSetting{
+				{
+					ActionName: packageregistry.RetryActionName,
+					Timestamp:  "20240101T000000Z",
+					TickCount:  999,
+					Parameters: []extdeserialization.ActionParameter{
+						{ParameterName: packageregistry.RetryRemovalPolicyParameterName, ParameterValue: "none"},
+					},
+				},
+			},
+		},
+	}
+	ext2 := createTestVMExtension(t, vmApplicationsWithRetry)
+	ext2.CurrentSequenceNumber = &currentSequenceNumber
+	require.NoError(t, customEnable(ext2, &hostGaCommunicator, requestedSequenceNumber2))
+
+	statusFilePath := filepath.Join(ext2.HandlerEnv.StatusFolder, fmt.Sprintf("%d.status", requestedSequenceNumber2))
+	fileBytes, err := os.ReadFile(statusFilePath)
+	require.NoError(t, err)
+	statusReport := status.StatusReport{}
+	require.NoError(t, json.Unmarshal(fileBytes, &statusReport))
+	require.Equal(t, string(status.StatusSuccess), string(statusReport[0].Status.Status))
+
+	statusMessage := StatusMessage1{}
+	smBytes := []byte(strings.SplitAfter(statusReport[0].Status.FormattedMessage.Message, "succeeded: ")[1])
+	require.NoError(t, json.Unmarshal(smBytes, &statusMessage))
+
+	var retryResult *actionplan.PackageOperationResult
+	for i := range statusMessage.ActionsPerformed {
+		if statusMessage.ActionsPerformed[i].Operation == packageregistry.RetryActionName {
+			retryResult = &statusMessage.ActionsPerformed[i]
+		}
+	}
+	require.NotNil(t, retryResult, "the retry outcome must be reported in instance-view status, same as lifecycle operations")
+	require.Equal(t, "appRetry", retryResult.PackageName)
+	require.Equal(t, actionplan.Success, retryResult.Result)
+
+	require.Len(t, statusMessage.CurrentState, 1)
+	require.Equal(t, "appRetry", statusMessage.CurrentState[0].ApplicationName)
+}
+
+// A retry targeting an application that was never actually installed must be skipped
+// (not treated as a normal first install), reported in ActionsPerformed, and must not
+// appear as a fake installed application in CurrentState.
+func Test_customEnable_RetryAction_MissingApplicationIsSkippedAndReported(t *testing.T) {
+	setupTest(t)
+	order := 1
+	vmApplications := []extdeserialization.VmAppSetting{
+		{
+			ApplicationName: "neverInstalled",
+			Order:           &order,
+			Actions: []*extdeserialization.ActionSetting{
+				{
+					ActionName: packageregistry.RetryActionName,
+					Timestamp:  "20240101T000000Z",
+					TickCount:  1,
+					Parameters: []extdeserialization.ActionParameter{
+						{ParameterName: packageregistry.RetryRemovalPolicyParameterName, ParameterValue: "none"},
+					},
+				},
+			},
+		},
+	}
+	requestedSequenceNumber := uint(1)
+
+	ext := createTestVMExtension(t, vmApplications)
+	hostGaCommunicator := NoopHostGaCommunicator{}
+	// The application resolves fine against HostGA (it is part of the desired VM
+	// application profile), but this is the very first enable: it has never actually
+	// been installed, so a retry targeting it must be skipped rather than treated as
+	// a normal first install.
+	hostGaCommunicator.SetupVMAppInfo("neverInstalled", "1.0.0", "install")
+
+	require.NoError(t, customEnable(ext, &hostGaCommunicator, requestedSequenceNumber))
+
+	statusFilePath := filepath.Join(ext.HandlerEnv.StatusFolder, fmt.Sprintf("%d.status", requestedSequenceNumber))
+	fileBytes, err := os.ReadFile(statusFilePath)
+	require.NoError(t, err)
+	statusReport := status.StatusReport{}
+	require.NoError(t, json.Unmarshal(fileBytes, &statusReport))
+
+	statusMessage := StatusMessage1{}
+	smBytes := []byte(strings.SplitAfter(statusReport[0].Status.FormattedMessage.Message, "succeeded: ")[1])
+	require.NoError(t, json.Unmarshal(smBytes, &statusMessage))
+
+	var retryResult *actionplan.PackageOperationResult
+	for i := range statusMessage.ActionsPerformed {
+		if statusMessage.ActionsPerformed[i].Operation == packageregistry.RetryActionName {
+			retryResult = &statusMessage.ActionsPerformed[i]
+		}
+	}
+	require.NotNil(t, retryResult, "a skipped retry must still be reported in instance-view status")
+	require.Contains(t, retryResult.Result, "Skipped")
+
+	require.Empty(t, statusMessage.CurrentState, "a never-installed application must not appear as installed")
+
+	pkr, err := packageregistry.New(ext.ExtensionLogger, ext.HandlerEnv, 1*time.Second)
+	require.NoError(t, err)
+	defer pkr.Close()
+	currentpackages, err := pkr.GetExistingPackages()
+	require.NoError(t, err)
+	placeholder, exists := currentpackages["neverInstalled"]
+	require.True(t, exists, "a placeholder must persist the consumed retry tick")
+	require.True(t, placeholder.RetryPlaceholder)
+}
+
 func Test_getVMPackageDataCustomAction_CriticalError(t *testing.T) {
 	setupTest(t)
 	order := 1
@@ -752,7 +883,7 @@ func Test_computeStatus_CurrentDeploymentFailure(t *testing.T) {
 				InstallCommand:                  "fail-cmd",
 				TreatFailureAsDeploymentFailure: failDeployment,
 			}}
-			plan := actionplan.New(packageregistry.CurrentPackageRegistry{}, incoming, ext.HandlerEnv, noopHostGaCommunicator, ext.ExtensionLogger)
+			plan := actionplan.New(packageregistry.CurrentPackageRegistry{}, incoming, ext.HandlerEnv, noopHostGaCommunicator, ext.ExtensionLogger, nil)
 			registry := &mockInMemoryPackageRegistry{registry: packageregistry.CurrentPackageRegistry{}}
 			executeError, result := plan.Execute(registry, ext.ExtensionEvents, &failingCommandHandler{})
 			operations, ok := result.(*actionplan.PackageOperationResults)
@@ -910,7 +1041,7 @@ func Test_computeStatus_NoVMAppResults_LastOperationDisable_DeploymentFailure_St
 		},
 	}
 
-	actionPlan := actionplan.New(packageregistry.CurrentPackageRegistry{}, incoming, ext.HandlerEnv, noopHostGaCommunicator, ext.ExtensionLogger)
+	actionPlan := actionplan.New(packageregistry.CurrentPackageRegistry{}, incoming, ext.HandlerEnv, noopHostGaCommunicator, ext.ExtensionLogger, nil)
 	registry := &mockInMemoryPackageRegistry{registry: packageregistry.CurrentPackageRegistry{}}
 	command := &failingCommandHandler{}
 	executeError, _ := actionPlan.Execute(registry, ext.ExtensionEvents, command)

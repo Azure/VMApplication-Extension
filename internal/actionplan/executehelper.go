@@ -54,9 +54,9 @@ func (actionPlan *ActionPlan) executeHelper(registryHandler packageregistry.IPac
 	var shouldRemoveFromRegistry = false
 	var isRemoveOperation = false
 	switch act.actionToPerform {
-	case packageregistry.Install:
+	case packageregistry.Install, packageregistry.RetryInstall:
 		commandToExecute = vmAppPackageCurrent.InstallCommand
-	case packageregistry.RemoveForUpdate:
+	case packageregistry.RemoveForUpdate, packageregistry.RetryRemove:
 		isRemoveOperation = true
 		commandToExecute = vmAppPackageCurrent.RemoveCommand
 	case packageregistry.Remove:
@@ -258,7 +258,7 @@ func (actionPlan *ActionPlan) executeHelper(registryHandler packageregistry.IPac
 		delete(registry, appName)
 	}
 
-	if isRemoveOperation && (act.actionToPerform != packageregistry.RemoveForUpdate || errorMessageToReturn == nil) {
+	if isRemoveOperation && ((act.actionToPerform != packageregistry.RemoveForUpdate && act.actionToPerform != packageregistry.RetryRemove) || errorMessageToReturn == nil) {
 		deleteErr := os.RemoveAll(vmAppPackageCurrent.DownloadDir)
 		errorMessageToReturn = extensionerrors.CombineErrors(errorMessageToReturn, deleteErr)
 	}

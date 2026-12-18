@@ -209,7 +209,18 @@ func customEnable(ext *vmextensionhelper.VMExtension, hostgaCommunicator hostgac
 	if err != nil {
 		return errors.Wrap(err, "Could not deserialize protected settings")
 	}
-	vmAppIncomingCollection, err := getVMAppIncomingCollection(protSettings, hostgaCommunicator, ext.ExtensionLogger)
+
+	// Discover and validate any reserved retry custom actions (see
+	// packageregistry.RetryActionName) before building the lifecycle action plan, and
+	// strip them out of the settings seen by the ordinary custom-action pipeline: a
+	// retry is executed by the lifecycle action plan itself, never by running the
+	// action's script.
+	filteredSettings, retryRequests, err := customactionplan.ExtractRetryRequests(protSettings, ext.ExtensionLogger)
+	if err != nil {
+		return errors.Wrap(err, "Invalid retry action settings")
+	}
+
+	vmAppIncomingCollection, err := getVMAppIncomingCollection(filteredSettings, hostgaCommunicator, ext.ExtensionLogger)
 	if err != nil {
 		return errors.Wrap(err, "Resolving packages failed")
 	}
@@ -221,7 +232,7 @@ func customEnable(ext *vmextensionhelper.VMExtension, hostgaCommunicator hostgac
 
 	commandHandler := commandhandler.CommandHandler{}
 
-	actionPlan := actionplan.New(currentPackageRegistry, vmAppIncomingCollection, ext.HandlerEnv, hostgaCommunicator, ext.ExtensionLogger)
+	actionPlan := actionplan.New(currentPackageRegistry, vmAppIncomingCollection, ext.HandlerEnv, hostgaCommunicator, ext.ExtensionLogger, retryRequests)
 	executeError, actionplanResult := actionPlan.Execute(packageRegistry, ext.ExtensionEvents, &commandHandler)
 
 	if executeError.GetErrorIfDeploymentFailed() != nil {
@@ -238,7 +249,7 @@ func customEnable(ext *vmextensionhelper.VMExtension, hostgaCommunicator hostgac
 		return errors.Wrap(err, "Could not read current package registry")
 	}
 
-	customActionPlan, err := customactionplan.New(protSettings, currentPackageRegistry, ext.HandlerEnv, ext.ExtensionLogger)
+	customActionPlan, err := customactionplan.New(filteredSettings, currentPackageRegistry, ext.HandlerEnv, ext.ExtensionLogger)
 	if err != nil {
 		return err
 	}
@@ -388,7 +399,7 @@ func doVmAppUninstallCallback(ext *vmextensionhelper.VMExtension, hostGaCommunic
 	// Create an empty incoming collection so we'll create an action plan to remove all applications
 	emptyIncomingCollection := make(packageregistry.VMAppPackageIncomingCollection, 0)
 
-	actionPlan := actionplan.New(currentPackageRegistry, emptyIncomingCollection, ext.HandlerEnv, hostGaCommunicator, ext.ExtensionLogger)
+	actionPlan := actionplan.New(currentPackageRegistry, emptyIncomingCollection, ext.HandlerEnv, hostGaCommunicator, ext.ExtensionLogger, nil)
 	commandHandler := commandhandler.CommandHandler{}
 
 	// Removing applications is best effort, so even if there are errors here, we ignore them
